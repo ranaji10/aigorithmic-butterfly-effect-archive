@@ -18,11 +18,12 @@ Pictures, frames and transcripts from the 2021 archive of **[AIgorithmic Butterf
 | `r/rNNN/f/NNNNN.webp`, `r/rNNN/s/NNNNN.webp` | one frame per minute (per 20 or 5 seconds for short recordings), large (long side 960 px) and small (320 px): the layer that was *seen* |
 | `r/rNNN/wave.json`, `r/rNNN/wave.png`, `r/rNNN/wave.s.png` | for a recording of sound alone (a phone call, a voice memo; `wave` in `r/index.json`): how loud it is from its start to its end, in 1,200 steps, and the same as a picture (960 and 320 px wide), which stands where a call has a frame. It measures loudness and nothing else. Made by `tools/wave_build.py` of the main repository from the sound on the branch `audio` |
 | `r/rNNN/voice.json` | the layer that was *said*, written down in 2026 by a very small speech model. It mishears, as the 2021 caption machine did. Also the call's chat, first names only |
-| `v/` | short phone videos and the voice memo, small copies |
+| `v/` | short phone videos and the voice memo, small copies; from `r259` on, the Instagram stories of the author's account as they were posted, with their sound |
+| `i/stories.json` | the Instagram stories of 22 November 2021 to 23 January 2022 in the order they were posted, each with the thing it is here, the two highlights they belong to, and the words typed as their captions. Added on 10 December 2026 from Instagram's export of the account. Pictures posted as stories are `m07491` onward (group `i` in `i/index.json`) |
 | branch [`audio`](https://github.com/ranaji10/aigorithmic-butterfly-effect-archive/tree/audio) | the sound of the calls: `rNNN/KKK.webm`, ten minutes each (KKK = second // 600), for the hours listed as `aud` in `r/index.json` |
 | `x/unread/` | a recording that was cut off before it could write its own index, read anyway: as pictures, and its bytes as sound |
 
-Not here: anything showing phone numbers, addresses, identity documents, chat or mail screens, messages from people who were never in the calls, or other people's posts. That material is held by the author for review.
+Not here: anything the author still holds for review. What he released after his review is here as he decided: as it is, or with surnames, mail addresses, phone numbers and identity documents covered (`masked` in `r/index.json`). The Instagram stories are here by his word of 10 December 2026, with the songs Instagram's music sticker put under them, and with the posts of other accounts that he passed on in his own stories.
 
 Full-length originals: Internet Archive, items named `aigorithmic-butterfly-effect-…` (see `r/index.json`, fields `ia` and `file`).
 
