@@ -270,8 +270,9 @@ else:
 
     def run(cmd, what):
         for attempt in range(5):
-            r = subprocess.run(cmd, capture_output=True)
-            if r.returncode == 0 and (r.stdout or what != 'pipe'): return r.stdout or b'ok'
+            try: r = subprocess.run(cmd, capture_output=True, timeout=900)      # a fetch that stalls is given up and tried again
+            except subprocess.TimeoutExpired: r = None
+            if r is not None and r.returncode == 0 and (r.stdout or what != 'pipe'): return r.stdout or b'ok'
             print('  no sound, try', attempt + 1, flush=True); time.sleep(6 * (attempt + 1))
         return b''
 
@@ -280,7 +281,7 @@ else:
         a0 = max(0.0, u['a'] - PRE); dur = u['b'] + POST - a0
         if src == 'small': return cut(u['rid'], a0, a0 + dur), a0
         r = REC[u['rid']]; url = A.ia + r['ia'] + '/' + urllib.parse.quote(r['file'])
-        head = ['ffmpeg', '-nostdin', '-v', 'error', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '20',
+        head = ['ffmpeg', '-nostdin', '-v', 'error', '-rw_timeout', '30000000', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '20',
                 '-ss', '%.3f' % a0, '-i', url, '-t', '%.3f' % dur, '-vn', '-map', '0:a:0']
         tail = ['-ac', '1', '-ar', str(SR), '-f', 'f32le', '-']
         if sep:
@@ -315,7 +316,7 @@ else:
                 for s in segs if s.text.strip()]
 
     U = units_of(plan)
-    if A.only.strip(): mineU = [u for u in U if u['rid'] in A.only.split()]
+    if A.only.strip(): mineU = [u for u in U if u['rid'] in A.only.split() or u['id'] in A.only.split()]   # recordings, or single stretches (r076_017848)
     else:
         loadu = [0.0] * n; mineU = []
         for u in sorted(U, key=lambda u: (-(u['b'] - u['a']), u['id'])):       # longest first, each to the lightest machine
