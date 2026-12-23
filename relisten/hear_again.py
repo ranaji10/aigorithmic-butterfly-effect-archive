@@ -31,12 +31,14 @@ far from the microphone is mostly gone). The plan lists ranges per recording; a 
 a longer one is cut at its quiet moments. Ranges that follow each other are fetched as one stretch of at most ten minutes
 (a "unit": the Internet Archive answers a request for a part of a file, so nothing else is downloaded), and the units are
 shared out among the machines. --way names how it is heard (WAYS below: the source, a filter that evens out loud and quiet,
-how readily the voice detector takes something for speech, how the model searches). --witness is the folder of a second,
-different model (nemo-parakeet-tdt-0.6b-v3, which knows Czech too): what it writes for the same piece is kept beside the
-first model's, so that somebody who cannot listen can still see where two models agree.
+how readily the voice detector takes something for speech, how the model searches). The way "far" hears every piece four
+times (with the voice detector; without it; without it on sound whose steady noise was taken down; without it by the
+model before this one), and --witness is the folder of a model of another kind altogether (nemo-parakeet-tdt-0.6b-v3,
+which knows Czech too) whose reading is kept beside them: nobody listens to these hours, so a piece is written only
+where two hearings agree (tools/hear_merge.py).
     {"id", "unit", "model", "mode": "cs2", "way", "pieces": [{"s", "e", "said", "p", "slav", "db": [level, quiet, loud],
      "vad": seconds the voice detector took for speech, "segs": [[start s, end s, text, avg_logprob, no_speech_prob,
-     compression_ratio], ...], "w2": the second model's text}, ...]}
+     compression_ratio], ...], "more": {"nv": [...], "dn": [...], "v2": [...]}, "w2": the other model's text}, ...]}
 
 A recording (in mode cs2: a unit) is written when it is finished and not before; a machine that runs out of time leaves
 the rest to another run.
@@ -210,24 +212,39 @@ elif A.mode == 'cs':
 else:
     # mode cs2: the Czech once more, from the full-length originals
     AGC = 'highpass=f=70,dynaudnorm=f=250:g=15:p=0.9:m=30'     # the quiet brought up to the loud, three to four seconds at a time
+    DEN = 'highpass=f=70,afftdn=nr=12:nf=-40:tn=1,dynaudnorm=f=250:g=15:p=0.9:m=30'   # steady noise taken down first
     BASE = dict(src='ia', af='', sep='', vad=0.5, sil=400, pad=400, beam=5, pat=1.0, ct='int8', wt=0, hst=0, temps=[0.0, 0.2, 0.4],
-                model='large-v3', prompt='', gate=0.15)
+                model='large-v3', prompt='', gate=0.15, more={})
+    NV = dict(vad=0, wt=1, hst=2.0)                             # no voice detector: the model hears everything, guarded against writing into silence
     WAYS = {
+        # The way the Czech is heard since 23 December 2026 (evening). Talk far from the microphone is too quiet for a voice
+        # detector, so the model has to hear the whole piece; and a model that hears a whole quiet piece also writes sentences
+        # nobody said. So every piece is heard several times and tools/hear_merge.py writes a piece only where two hearings
+        # agree: "segs" with the voice detector, and under "more" three without it: the same sound ("nv"), the sound with its
+        # steady noise taken down ("dn"), and the model before this one ("v2"). "w2" is a different kind of model altogether.
+        'far': dict(BASE, af=AGC, vad=0.35, pad=300, more={'nv': dict(af=AGC, model='large-v3', **NV), 'dn': dict(af=DEN, model='large-v3', **NV),
+                                                              'v2': dict(af=AGC, model='large-v2', **NV)}),
+        # What was tried on a sample that evening (relisten/plan_cs2_pilot.json of the archive), one thing changed at a time:
         'small': dict(BASE, src='small'),                       # the small copy, exactly as mode cs heard it: the yardstick
         'orig': dict(BASE),                                     # the original, and nothing else changed
         'agc': dict(BASE, af=AGC, vad=0.35, pad=300),           # loud and quiet evened out, a readier voice detector
-        'den': dict(BASE, af='highpass=f=70,afftdn=nr=12:nf=-40:tn=1,dynaudnorm=f=250:g=15:p=0.9:m=30', vad=0.35, pad=300),   # steady noise taken down first
+        'den': dict(BASE, af=DEN, vad=0.35, pad=300),
         'sep': dict(BASE, sep='demucs', af=AGC, vad=0.35, pad=300),                 # voices pulled apart from everything else first
         'agc8': dict(BASE, af=AGC, vad=0.35, pad=300, beam=8, pat=1.5, ct='float32'),   # a wider search with unrounded numbers
-        'agcnv': dict(BASE, af=AGC, vad=0, wt=1, hst=2.0),      # no voice detector: the model hears everything, guarded against writing into silence
+        'agcnv': dict(BASE, af=AGC, **NV),
         'agcv2': dict(BASE, af=AGC, vad=0.35, pad=300, model='large-v2'),           # the model before it
         'agcp': dict(BASE, af=AGC, vad=0.35, pad=300, prompt='Rozhovor několika lidí v místnosti, česky.'),   # told beforehand what it is
     }
-    WAYS['far'] = WAYS['agc']
     W = WAYS[A.way]
     from faster_whisper import WhisperModel
     from faster_whisper.vad import VadOptions, get_speech_timestamps
-    model = WhisperModel(W['model'], device='cpu', compute_type=W['ct'], cpu_threads=A.threads)
+    _models = {}
+
+    def model_of(name, ct='int8'):
+        if (name, ct) not in _models: _models[(name, ct)] = WhisperModel(name, device='cpu', compute_type=ct, cpu_threads=A.threads)
+        return _models[(name, ct)]
+
+    model = model_of(W['model'], W['ct'])
     NAME = 'faster-whisper ' + W['model']
     REC = {r['id']: r for r in json.load(open(A.index, encoding='utf-8'))['recordings']} if A.index else {}
     PRE, POST = 8.0, 1.0                                        # sound fetched before and after a unit, so that a filter has settled when the unit begins
@@ -258,24 +275,24 @@ else:
             print('  no sound, try', attempt + 1, flush=True); time.sleep(6 * (attempt + 1))
         return b''
 
-    def sound(u):
+    def sound(u, src, af, sep):
         """The unit's sound as samples, from PRE seconds before it; and the second those samples begin at."""
         a0 = max(0.0, u['a'] - PRE); dur = u['b'] + POST - a0
-        if W['src'] == 'small': return cut(u['rid'], a0, a0 + dur), a0
+        if src == 'small': return cut(u['rid'], a0, a0 + dur), a0
         r = REC[u['rid']]; url = A.ia + r['ia'] + '/' + urllib.parse.quote(r['file'])
         head = ['ffmpeg', '-nostdin', '-v', 'error', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '20',
                 '-ss', '%.3f' % a0, '-i', url, '-t', '%.3f' % dur, '-vn', '-map', '0:a:0']
         tail = ['-ac', '1', '-ar', str(SR), '-f', 'f32le', '-']
-        if W['sep']:
+        if sep:
             wav = '/tmp/aud/u.wav'; voc = '/tmp/sep/htdemucs/u/vocals.wav'
             for q in (wav, voc):
                 if os.path.exists(q): os.remove(q)
             if not run(head + ['-ac', '2', '-ar', '44100', '-y', wav], 'file') or not os.path.exists(wav): return np.zeros(0, dtype=np.float32), a0
             subprocess.run([os.environ.get('DEMUCS_PY') or sys.executable, '-m', 'demucs', '--two-stems', 'vocals', '-n', 'htdemucs', '-d', 'cpu', '-o', '/tmp/sep', wav], capture_output=True)
             if not os.path.exists(voc): print('  not pulled apart', u['id'], flush=True); return np.zeros(0, dtype=np.float32), a0
-            raw = run(['ffmpeg', '-nostdin', '-v', 'error', '-i', voc] + (['-af', W['af']] if W['af'] else []) + tail, 'pipe')
+            raw = run(['ffmpeg', '-nostdin', '-v', 'error', '-i', voc] + (['-af', af] if af else []) + tail, 'pipe')
         else:
-            raw = run(head + (['-af', W['af']] if W['af'] else []) + tail, 'pipe')
+            raw = run(head + (['-af', af] if af else []) + tail, 'pipe')
         return np.frombuffer(raw, dtype=np.float32).copy() if len(raw) > 4 else np.zeros(0, dtype=np.float32), a0
 
     def level(y):
@@ -284,6 +301,18 @@ else:
         if k < 5: return [None, None, None]
         e = 10 * np.log10(np.maximum(1e-10, np.mean(y[:k * f].reshape(k, f) ** 2, axis=1)))
         return [round(float(10 * np.log10(max(1e-10, float(np.mean(y ** 2))))), 1), round(float(np.percentile(e, 10)), 1), round(float(np.percentile(e, 95)), 1)]
+
+    def written(m, y, a, S):
+        """What a model writes for one piece, heard the way S says: [[start s, end s, text, avg_logprob, no_speech_prob, compression_ratio], ...]."""
+        kw = dict(language='cs', beam_size=S.get('beam', 5), patience=S.get('pat', 1.0), condition_on_previous_text=False, temperature=S.get('temps', [0.0, 0.2, 0.4]),
+                  compression_ratio_threshold=2.2, no_speech_threshold=0.6)
+        if S.get('vad'): kw.update(vad_filter=True, vad_parameters={'threshold': S['vad'], 'min_silence_duration_ms': S.get('sil', 400), 'speech_pad_ms': S.get('pad', 400)})
+        if S.get('wt'): kw['word_timestamps'] = True
+        if S.get('hst'): kw['hallucination_silence_threshold'] = S['hst']
+        if S.get('prompt'): kw['initial_prompt'] = S['prompt']
+        segs, info = m.transcribe(y, **kw)
+        return [[round(a + s.start, 2), round(a + s.end, 2), s.text.strip(), round(s.avg_logprob, 2), round(s.no_speech_prob, 2), round(s.compression_ratio, 2)]
+                for s in segs if s.text.strip()]
 
     U = units_of(plan)
     if A.only.strip(): mineU = [u for u in U if u['rid'] in A.only.split()]
@@ -296,16 +325,21 @@ else:
     print('machine', A.shard, 'way', A.way, ':', len(mineU), 'units,', round(sum(u['b'] - u['a'] for u in mineU) / 60, 1), 'min', flush=True)
     for u in mineU:
         if time.time() - T0 > A.budget: print('out of time before', u['id'], flush=True); break
-        t = time.time(); x, a0 = sound(u); pieces = []
+        t = time.time(); x, a0 = sound(u, W['src'], W['af'], W['sep']); pieces = []
         if len(x) < SR: print('  nothing fetched', u['id'], flush=True); continue
+        other = {}                                              # the same unit, its sound treated another way (for the hearings under "more")
+        for key, S in W['more'].items():
+            if S['af'] != W['af'] and S['af'] not in other:
+                z, _ = sound(u, 'ia', S['af'], ''); other[S['af']] = z if abs(len(z) - len(x)) <= SR else None
         todo = []
         for a, b in u['r']:
             lo = max(0, int(round((a - a0) * SR))); hi = min(len(x), int(round((b - a0) * SR)))
             if hi - lo < SR * 0.4: continue
-            if b - a <= 30: todo.append((a, b, x[lo:hi])); continue
-            y = x[lo:hi]; c = quiet_cuts(y, 28, 16)
-            todo += [(a + c0 / SR, a + c1 / SR, y[c0:c1]) for c0, c1 in zip(c, c[1:]) if c1 - c0 >= SR * 0.4]
-        for a, b, y in todo:
+            if b - a <= 30: todo.append((a, b, lo, hi)); continue
+            c = quiet_cuts(x[lo:hi], 28, 16)
+            todo += [(a + c0 / SR, a + c1 / SR, lo + c0, lo + c1) for c0, c1 in zip(c, c[1:]) if c1 - c0 >= SR * 0.4]
+        for a, b, lo, hi in todo:
+            y = x[lo:hi]
             try:
                 said, p0, probs = model.detect_language(y)
             except Exception as e:
@@ -319,23 +353,18 @@ else:
             except Exception as e:
                 pc['vad'] = None
             if slav >= W['gate']:
-                kw = dict(language='cs', beam_size=W['beam'], patience=W['pat'], condition_on_previous_text=False, temperature=W['temps'],
-                          compression_ratio_threshold=2.2, no_speech_threshold=0.6)
-                if W['vad']: kw.update(vad_filter=True, vad_parameters={'threshold': W['vad'], 'min_silence_duration_ms': W['sil'], 'speech_pad_ms': W['pad']})
-                if W['wt']: kw['word_timestamps'] = True
-                if W['hst']: kw['hallucination_silence_threshold'] = W['hst']
-                if W['prompt']: kw['initial_prompt'] = W['prompt']
-                try:
-                    segs, info = model.transcribe(y, **kw)
-                    pc['segs'] = [[round(a + s.start, 2), round(a + s.end, 2), s.text.strip(), round(s.avg_logprob, 2), round(s.no_speech_prob, 2),
-                                   round(s.compression_ratio, 2)] for s in segs if s.text.strip()]
-                except Exception as e:
-                    print('  not written', u['id'], round(a), type(e).__name__, flush=True)
+                try: pc['segs'] = written(model, y, a, W)
+                except Exception as e: print('  not written', u['id'], round(a), type(e).__name__, flush=True)
+                if W['more']: pc['more'] = {}
+                for key, S in W['more'].items():
+                    z = x if S['af'] == W['af'] else other.get(S['af'])
+                    if z is None: continue
+                    try: pc['more'][key] = written(model_of(S['model']), z[lo:hi], a, S)
+                    except Exception as e: print('  not written', key, u['id'], round(a), type(e).__name__, flush=True)
                 if second:
                     try: pc['w2'] = second(y)
                     except Exception as e: pc['w2'] = None
             pieces.append(pc)
-        keep({'id': u['rid'], 'unit': u['id'], 'model': NAME, 'mode': 'cs2', 'way': A.way, 'set': {k: v for k, v in W.items()}, 'pieces': pieces, 'done': True},
-             os.path.join(A.out, u['id'] + '.json'))
-        print('done', u['id'], len(pieces), 'pieces,', sum(1 for p in pieces if p['segs']), 'written as Czech,', round(time.time() - t), 's', flush=True)
+        keep({'id': u['rid'], 'unit': u['id'], 'model': NAME, 'mode': 'cs2', 'way': A.way, 'pieces': pieces, 'done': True}, os.path.join(A.out, u['id'] + '.json'))
+        print('done', u['id'], len(pieces), 'pieces,', sum(1 for p in pieces if p['segs'] or any((p.get('more') or {}).values())), 'with something written,', round(time.time() - t), 's', flush=True)
 print('finished', flush=True)
