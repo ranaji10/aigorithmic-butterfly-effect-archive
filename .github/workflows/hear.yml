@@ -112,7 +112,11 @@ jobs:
             curl -sfL --retry 4 -o m.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$M.tar.bz2"
             echo "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1  m.tar.bz2" | sha256sum -c -
             tar xjf m.tar.bz2 && rm m.tar.bz2 && mv "$M" witness
-            if [ "$WAY" = "sep" ]; then pip install --quiet torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu && pip install --quiet demucs==4.0.1 soundfile; fi
+            if [ "$WAY" = "sep" ]; then          # the separating program wants an older Python than the machine's own
+              PY=$(ls -d /opt/hostedtoolcache/Python/3.12.*/x64/bin/python3 2>/dev/null | tail -1); [ -n "$PY" ] || PY=$(ls -d /opt/hostedtoolcache/Python/3.11.*/x64/bin/python3 | tail -1)
+              "$PY" -m venv sepenv && sepenv/bin/pip install --quiet torch==2.5.1 torchaudio==2.5.1 --index-url https://download.pytorch.org/whl/cpu && sepenv/bin/pip install --quiet demucs==4.0.1 soundfile
+              echo "DEMUCS_PY=$PWD/sepenv/bin/python" >> "$GITHUB_ENV"
+            fi
           else
             pip install --quiet faster-whisper==1.2.1
           fi

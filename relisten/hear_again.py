@@ -271,7 +271,7 @@ else:
             for q in (wav, voc):
                 if os.path.exists(q): os.remove(q)
             if not run(head + ['-ac', '2', '-ar', '44100', '-y', wav], 'file') or not os.path.exists(wav): return np.zeros(0, dtype=np.float32), a0
-            subprocess.run([sys.executable, '-m', 'demucs', '--two-stems', 'vocals', '-n', 'htdemucs', '-d', 'cpu', '-o', '/tmp/sep', wav], capture_output=True)
+            subprocess.run([os.environ.get('DEMUCS_PY') or sys.executable, '-m', 'demucs', '--two-stems', 'vocals', '-n', 'htdemucs', '-d', 'cpu', '-o', '/tmp/sep', wav], capture_output=True)
             if not os.path.exists(voc): print('  not pulled apart', u['id'], flush=True); return np.zeros(0, dtype=np.float32), a0
             raw = run(['ffmpeg', '-nostdin', '-v', 'error', '-i', voc] + (['-af', W['af']] if W['af'] else []) + tail, 'pipe')
         else:
