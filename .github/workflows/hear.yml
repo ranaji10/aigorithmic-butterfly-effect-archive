@@ -5,17 +5,18 @@ name: hear again
 # It publishes nothing and its log holds no word that was heard. A better model also writes down the names it hears, and
 # the branch "relisten" is public, so every finished recording is encrypted on the machine for the stewards' key
 # (relisten/hear.pub.pem; the other half is on the author's drive and in no repository) before it is pushed there:
-# heard3/<recording>.json.enc and .key.enc for mode en, heardcs/ for mode cs. A steward opens them, takes surnames,
+# heard3/<recording>.json.enc and .key.enc for mode en, heardcs/ for mode cs, heardtag/ for mode tag (which kinds of
+# sound a tagger hears, ten seconds at a time: to find where a published song plays, whose words are not written down). A steward opens them, takes surnames,
 # numbers, links and addresses out, and merges them with tools/hear_merge.py of the main repository.
 # It can be started again: recordings whose files are on the branch are passed over.
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'en: English by the better model; cs: the Czech stretches'
+        description: 'en: English by the better model; cs: the Czech stretches; tag: which kinds of sound (to find where a song plays)'
         default: 'en'
         type: choice
-        options: [en, cs]
+        options: [en, cs, tag]
       shards:
         description: 'How many machines share the work'
         default: '20'
@@ -78,6 +79,12 @@ jobs:
             curl -sfL --retry 4 -o m.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$M.tar.bz2"
             echo "6fc4426b54aa549a0019b8a75b8dea59164e71790a37ac56a045ad57f915f714  m.tar.bz2" | sha256sum -c -
             tar xjf m.tar.bz2 && rm m.tar.bz2 && mv "$M" model
+          elif [ "$MODE" = "tag" ]; then
+            pip install --quiet sherpa-onnx==2.0.4 numpy
+            M=sherpa-onnx-zipformer-small-audio-tagging-2024-04-15
+            curl -sfL --retry 4 -o m.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/audio-tagging-models/$M.tar.bz2"
+            echo "07e2fafcdcbc461f2816188d9b0bbafced12584030cf67d5652e549ef256a2c6  m.tar.bz2" | sha256sum -c -
+            tar xjf m.tar.bz2 && rm m.tar.bz2 && mv "$M" model
           else
             pip install --quiet faster-whisper==1.2.1
           fi
@@ -88,7 +95,7 @@ jobs:
           ONLY: ${{ inputs.only }}
           MODE: ${{ inputs.mode }}
         run: |
-          if [ "$MODE" = "en" ]; then PLAN=relisten/plan3.json; DIR=heard3; MODEL=model; else PLAN=relisten/plan_cs.json; DIR=heardcs; MODEL=large-v3; fi
+          if [ "$MODE" = "en" ]; then PLAN=relisten/plan3.json; DIR=heard3; MODEL=model; elif [ "$MODE" = "tag" ]; then PLAN=relisten/plan3.json; DIR=heardtag; MODEL=model; else PLAN=relisten/plan_cs.json; DIR=heardcs; MODEL=large-v3; fi
           mkdir -p res enc "out/$DIR"
           SKIP=$(cd "out/$DIR" && ls *.json.enc 2>/dev/null | sed 's/\.json\.enc$//' | tr '\n' ' ')
           # A finished recording is encrypted here (a fresh key for each file, the key itself for the stewards' key) and
