@@ -9,14 +9,19 @@ name: hear again
 # sound a tagger hears, ten seconds at a time: to find where a published song plays, whose words are not written down). A steward opens them, takes surnames,
 # numbers, links and addresses out, and merges them with tools/hear_merge.py of the main repository.
 # It can be started again: recordings whose files are on the branch are passed over.
+# Mode cs2 (23 December 2026, evening): the Czech once more, from the sound of the full-length originals at the Internet
+# Archive, which the machines read directly (a part of a file at a time, relisten/plan_cs2.json): talk far from the
+# microphone is mostly gone from the small copies. Every piece is heard four times and by a second model, and the merge
+# writes only what two hearings agree on. Results go to heardcs2/far/ on the branch "relisten", encrypted like the
+# others, one file for every stretch fetched. (The trial that chose this way is on the branch "hear-far".)
 on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'en: English by the better model; cs: the Czech stretches; tag: which kinds of sound (to find where a song plays)'
+        description: 'en: English by the better model; cs2: the Czech, from the originals; cs: the Czech from the small copies, as first heard; tag: which kinds of sound (to find where a song plays)'
         default: 'en'
         type: choice
-        options: [en, cs, tag]
+        options: [en, cs, tag, cs2]
       shards:
         description: 'How many machines share the work'
         default: '20'
@@ -26,6 +31,12 @@ on:
       tools:
         description: 'Branch of the main repository the tool is taken from'
         default: 'main'
+      ways:
+        description: 'mode cs2: how it is heard (a name of WAYS in tools/hear_again.py)'
+        default: 'far'
+      plan:
+        description: 'mode cs2: the plan, a file in relisten/'
+        default: 'plan_cs2.json'
 permissions:
   contents: write
 jobs:
@@ -39,8 +50,17 @@ jobs:
         env:
           N: ${{ inputs.shards }}
           ONLY: ${{ inputs.only }}
+          MODE: ${{ inputs.mode }}
+          WAYS: ${{ inputs.ways }}
         run: |
-          if [ -n "$ONLY" ]; then echo 'list=[0]' >> "$GITHUB_OUTPUT"; else python3 -c "import os;print('list='+str(list(range(max(1,min(20,int(os.environ['N'])))))))" >> "$GITHUB_OUTPUT"; fi
+          python3 - >> "$GITHUB_OUTPUT" <<'PY'
+          import json, os, re
+          n = 1 if os.environ['ONLY'].strip() else max(1, min(20, int(os.environ['N'])))
+          ways = [w for w in os.environ['WAYS'].split() if re.fullmatch(r'[a-z0-9]{1,12}', w)] if os.environ['MODE'] == 'cs2' else ['']
+          if len(ways) > 1: jobs = [{'shard': 0, 'n': 1, 'way': w} for w in ways]
+          else: jobs = [{'shard': i, 'n': n, 'way': (ways or ['far'])[0] if os.environ['MODE'] == 'cs2' else ''} for i in range(n)]
+          print('list=' + json.dumps(jobs))
+          PY
   hear:
     needs: split
     runs-on: ubuntu-latest
@@ -48,7 +68,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJson(needs.split.outputs.list) }}
+        job: ${{ fromJson(needs.split.outputs.list) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
@@ -56,6 +76,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             relisten
+            r/index.json
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           repository: ranaji10/aigorithmic-butterfly-effect
@@ -71,6 +92,7 @@ jobs:
       - name: the speech model
         env:
           MODE: ${{ inputs.mode }}
+          WAY: ${{ matrix.job.way }}
         run: |
           command -v ffmpeg >/dev/null || (sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg)
           if [ "$MODE" = "en" ]; then
@@ -85,17 +107,30 @@ jobs:
             curl -sfL --retry 4 -o m.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/audio-tagging-models/$M.tar.bz2"
             echo "07e2fafcdcbc461f2816188d9b0bbafced12584030cf67d5652e549ef256a2c6  m.tar.bz2" | sha256sum -c -
             tar xjf m.tar.bz2 && rm m.tar.bz2 && mv "$M" model
+          elif [ "$MODE" = "cs2" ]; then
+            pip install --quiet faster-whisper==1.2.1 sherpa-onnx==2.0.4 numpy
+            M=sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8
+            curl -sfL --retry 4 -o m.tar.bz2 "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$M.tar.bz2"
+            echo "a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1  m.tar.bz2" | sha256sum -c -
+            tar xjf m.tar.bz2 && rm m.tar.bz2 && mv "$M" witness
           else
             pip install --quiet faster-whisper==1.2.1
           fi
       - name: listen
         env:
-          SHARD: ${{ matrix.shard }}
-          N: ${{ inputs.shards }}
+          SHARD: ${{ matrix.job.shard }}
+          N: ${{ matrix.job.n }}
+          WAY: ${{ matrix.job.way }}
           ONLY: ${{ inputs.only }}
           MODE: ${{ inputs.mode }}
+          PLANFILE: ${{ inputs.plan }}
         run: |
-          if [ "$MODE" = "en" ]; then PLAN=relisten/plan3.json; DIR=heard3; MODEL=model; elif [ "$MODE" = "tag" ]; then PLAN=relisten/plan3.json; DIR=heardtag; MODEL=model; else PLAN=relisten/plan_cs.json; DIR=heardcs; MODEL=large-v3; fi
+          TOOL=site/tools/hear_again.py; EXTRA=""
+          if [ "$MODE" = "en" ]; then PLAN=relisten/plan3.json; DIR=heard3; MODEL=model; elif [ "$MODE" = "tag" ]; then PLAN=relisten/plan3.json; DIR=heardtag; MODEL=model;
+          elif [ "$MODE" = "cs2" ]; then
+            case "$PLANFILE" in *[!A-Za-z0-9_.-]*|"") echo "::error::not a plan's name"; exit 1;; esac
+            PLAN="relisten/$PLANFILE"; DIR="heardcs2/$WAY"; MODEL=large-v3; EXTRA="--way $WAY --index arch/r/index.json --witness witness"
+          else PLAN=relisten/plan_cs.json; DIR=heardcs; MODEL=large-v3; fi
           mkdir -p res enc "out/$DIR"
           SKIP=$(cd "out/$DIR" && ls *.json.enc 2>/dev/null | sed 's/\.json\.enc$//' | tr '\n' ' ')
           # A finished recording is encrypted here (a fresh key for each file, the key itself for the stewards' key) and
@@ -115,12 +150,12 @@ jobs:
             ls enc/*.enc >/dev/null 2>&1 || return 0
             for k in 1 2 3 4 5 6 7 8; do
               ( cd out && git fetch -q origin relisten && git reset -q --hard FETCH_HEAD && mkdir -p "$DIR" && cp ../enc/*.enc "$DIR/" \
-                && git add -A "$DIR" && { git diff --cached --quiet || { git -c user.name="the listening machine" -c user.email="actions@users.noreply.github.com" commit -q -m "heard again ($MODE): machine $SHARD" && git push -q origin HEAD:relisten; }; } ) && return 0
+                && git add -A "$DIR" && { git diff --cached --quiet || { git -c user.name="the listening machine" -c user.email="actions@users.noreply.github.com" commit -q -m "heard again ($MODE $WAY): machine $SHARD" && git push -q origin HEAD:relisten; }; } ) && return 0
               sleep $((RANDOM % 20 + 5))
             done
             echo "::warning::could not save what was heard (machine $SHARD)"; return 1
           }
-          python3 site/tools/hear_again.py --mode "$MODE" --plan "arch/$PLAN" --out res --shard "$SHARD/$N" --only "$ONLY" --skip "$SKIP" --model "$MODEL" --budget 18500 &
+          python3 "$TOOL" --mode "$MODE" --plan "arch/$PLAN" --out res --shard "$SHARD/$N" --only "$ONLY" --skip "$SKIP" --model "$MODEL" --budget 18500 $EXTRA &
           PID=$!
           n=0
           while kill -0 $PID 2>/dev/null; do sleep 10; n=$((n+1)); if [ $((n % 30)) -eq 0 ]; then save || true; fi; done
